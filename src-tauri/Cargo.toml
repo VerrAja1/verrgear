@@ -1,0 +1,66 @@
+[package]
+name = "verrgear"
+version = "0.1.0"
+description = "VERR GEAR — All-in-One Streamer & Gaming Utility Hub"
+authors = ["VERR GEAR"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+# The desktop app, mobile entry point (future companion) and tests share this crate.
+name = "verrgear_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Closed-core build flag. The public repository compiles honest stubs for the
+# private modules (tweak engine, FPS injector + payload, full Mver overlay
+# bundles). Building with `--features pro` swaps in the real implementations,
+# which exist only in the private tree — the open build never needs them.
+pro = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winreg = "0.56"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "macros", "time"] }
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
+local-ip-address = "0.6"
+# CSPRNG for the LAN pairing token (never SystemTime / rand-less entropy).
+rand = "0.8"
+# HWID is only ever surfaced as a salted SHA-256 digest, never as raw machine data.
+sha2 = "0.11"
+# Supabase REST calls for the Studio Overlay token bootstrap. The request is
+# hard-limited to a handful of seconds so the page can never hang on it.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_ProcessStatus",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

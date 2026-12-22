@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VERR GEAR — OBS Studio Overlay</title>
+    <style>
+      :root {
+        --bg: #0b0d11;
+        --panel: rgba(13, 15, 19, 0.82);
+        --line: rgba(255, 255, 255, 0.12);
+        --text: #f2f4f7;
+        --muted: #98a1ae;
+        --accent: #ff4d3d;
+        --ok: #46d39a;
+        --gold: #f2b23c;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        color: var(--text);
+      }
+      #stage {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 18px;
+        pointer-events: none;
+      }
+      .widget {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--accent);
+        border-radius: 10px;
+        padding: 12px 14px;
+        backdrop-filter: blur(6px);
+      }
+      .widget-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--muted);
+        font-weight: 700;
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--ok);
+        display: inline-block;
+        margin-right: 6px;
+      }
+      #queue-widget {
+        border-left-color: var(--gold);
+      }
+      #queue-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      #queue-list li {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        border-radius: 6px;
+        padding: 6px 9px;
+      }
+      #queue-list li.playing {
+        border-color: rgba(70, 211, 154, 0.55);
+        background: rgba(70, 211, 154, 0.1);
+      }
+      .pos {
+        min-width: 22px;
+        text-align: center;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .q-name {
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .q-ign {
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .badge {
+        margin-left: auto;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--muted);
+        flex-shrink: 0;
+      }
+      .badge.priority {
+        background: rgba(242, 178, 60, 0.16);
+        color: var(--gold);
+      }
+      .badge.playing {
+        background: rgba(70, 211, 154, 0.16);
+        color: var(--ok);
+      }
+      #chat-widget {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        border-left-color: var(--ok);
+      }
+      #chat-list {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 5px;
+      }
+      .chat-row {
+        font-size: 13px;
+        line-height: 1.35;
+        word-break: break-word;
+      }
+      .chat-row .user {
+        color: var(--gold);
+        font-weight: 700;
+        margin-right: 5px;
+      }
+      .chat-row.donor {
+        background: rgba(242, 178, 60, 0.12);
+        border-left: 2px solid var(--gold);
+        padding: 3px 7px;
+        border-radius: 4px;
+      }
+      .chat-row.donor .user {
+        color: var(--accent);
+      }
+      .empty {
+        color: var(--muted);
+        font-size: 12px;
+        padding: 2px 0;
+      }
+      #alert-layer {
+        position: fixed;
+        left: 50%;
+        bottom: 26px;
+        transform: translateX(-50%);
+        width: min(92vw, 520px);
+        pointer-events: none;
+        z-index: 10;
+      }
+      #alert-card {
+        display: none;
+        background: linear-gradient(135deg, rgba(255, 77, 61, 0.95), rgba(180, 36, 24, 0.95));
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 12px;
+        padding: 16px 18px;
+        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+        color: #fff;
+        animation: alert-pop 0.35s cubic-bezier(0.2, 0.9, 0.2, 1);
+      }
+      #alert-card.show {
+        display: block;
+      }
+      @keyframes alert-pop {
+        from {
+          opacity: 0;
+          transform: translateY(18px) scale(0.94);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+      .alert-kicker {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        opacity: 0.85;
+      }
+      .alert-title {
+        margin-top: 4px;
+        font-size: 20px;
+        font-weight: 800;
+        line-height: 1.2;
+      }
+      .alert-amount {
+        margin-top: 2px;
+        font-size: 30px;
+        font-weight: 900;
+        letter-spacing: -0.02em;
+      }
+      .alert-msg {
+        margin-top: 6px;
+        font-size: 14px;
+        line-height: 1.4;
+        opacity: 0.95;
+      }
+      #status-line {
+        position: fixed;
+        right: 14px;
+        bottom: 10px;
+        font-size: 10px;
+        color: rgba(255, 255, 255, 0.35);
+      }
+      body.light {
+        --panel: rgba(255, 255, 255, 0.92);
+        --line: rgba(8, 9, 11, 0.12);
+        --text: #0b0d11;
+        --muted: #5d6571;
+      }
+      body.light #queue-list li {
+        background: rgba(8, 9, 11, 0.04);
+        border-color: rgba(8, 9, 11, 0.07);
+      }
+      body.light .badge {
+        background: rgba(8, 9, 11, 0.07);
+      }
+      body.light #status-line {
+        color: rgba(8, 9, 11, 0.45);
+      }
+      .hidden {
+        display: none !important;
+      }
+      #alert-card.out {
+        animation: alert-out 0.25s ease forwards;
+      }
+      @keyframes alert-out {
+        to {
+          opacity: 0;
+          transform: translateY(10px) scale(0.97);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <section id="queue-widget" class="widget">
+        <div class="widget-head">
+          <span><span class="dot"></span>Antrean Mabar</span>
+          <span id="queue-count">0</span>
+        </div>
+        <ul id="queue-list"></ul>
+        <div id="queue-empty" class="empty">Antrean masih kosong.</div>
+      </section>
+
+      <section id="chat-widget" class="widget">
+        <div class="widget-head">
+          <span><span class="dot"></span>Live Chat</span>
+          <span id="chat-count">0</span>
+        </div>
+        <div id="chat-list"></div>
+      </section>
+    </div>
+
+    <div id="alert-layer">
+      <div id="alert-card">
+        <div class="alert-kicker">Donasi masuk</div>
+        <div class="alert-title" id="alert-donor"></div>
+        <div class="alert-amount" id="alert-amount"></div>
+        <div class="alert-msg" id="alert-message"></div>
+      </div>
+    </div>
+    <div id="status-line">VERR GEAR OBS Overlay</div>
+
+    <script>
+      const CONFIG = __VERRGEAR_CONFIG__;
+      const POLL_MS = 1500;
+      const state = {
+        seenDonationIds: new Set(),
+        firstLoadDone: false,
+        alertTimer: 0,
+        lastEditedAt: "",
+        config: {
+          alert_duration: 6,
+          tts_enabled: true,
+          tts_lang: "id-ID",
+          tts_rate: 1,
+          overlay_theme: "dark",
+          highlight_donors: true,
+          spam_filter_enabled: true,
+          show_queue: true,
+          show_chat: true,
+          show_donations: true,
+        },
+        queue: [],
+        donations: [],
+        messages: [],
+      };
+
+      function isSpam(content) {
+        const text = String(content || "").trim();
+        if (!text) return true;
+        if (text.length > 280) return true;
+        if (/(https?:\/\/|www\.)/i.test(text)) return true;
+        if (/(.)\1{7,}/.test(text)) return true;
+        if (/slot|judi|togel|maxwin|pinjol|gacor/i.test(text)) return true;
+        const letters = text.replace(/[^a-zA-Z]/g, "");
+        if (letters.length >= 12) {
+          const upper = letters.replace(/[^A-Z]/g, "").length;
+          if (upper / letters.length > 0.75) return true;
+        }
+        return false;
+      }
+
+      function esc(value) {
+        return String(value == null ? "" : value)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function formatAmount(amount, currency) {
+        const num = Number(amount || 0);
+        const cur = (currency || "IDR").toUpperCase();
+        try {
+          return new Intl.NumberFormat("id-ID", {
+            style: "currency",
+            currency: cur,
+            maximumFractionDigits: cur === "IDR" ? 0 : 2,
+          }).format(num);
+        } catch (_err) {
+          return cur + " " + num.toLocaleString("id-ID");
+        }
+      }
+
+      function renderQueue(queue) {
+        const list = document.getElementById("queue-list");
+        const empty = document.getElementById("queue-empty");
+        document.getElementById("queue-count").textContent = String(queue.length);
+        const active = queue.filter((q) => q.status !== "done").slice(0, 8);
+        empty.style.display = active.length ? "none" : "block";
+        list.innerHTML = active
+          .map((q, idx) => {
+            const playing = q.status === "playing";
+            const badge = playing
+              ? '<span class="badge playing">PLAYING</span>'
+              : q.tier === "priority"
+                ? '<span class="badge priority">PRIORITY</span>'
+                : "";
+            return (
+              '<li class="' + (playing ? "playing" : "") + '">' +
+              '<span class="pos">' + esc(playing ? "▶" : idx + 1) + "</span>" +
+              '<span class="q-name">' + esc(q.viewer_name) + "</span>" +
+              '<span class="q-ign">' + esc(q.game_id_ign || "") + "</span>" +
+              badge +
+              "</li>"
+            );
+          })
+          .join("");
+      }
+
+      function renderChat(messages, donors) {
+        const list = document.getElementById("chat-list");
+        const spamFilter = state.config.spam_filter_enabled !== false;
+        const highlight = state.config.highlight_donors !== false;
+        const visible = messages.filter((m) => !spamFilter || !isSpam(m.content));
+        document.getElementById("chat-count").textContent = String(visible.length);
+        if (!visible.length) {
+          list.innerHTML = '<div class="empty">Belum ada chat masuk.</div>';
+          return;
+        }
+        list.innerHTML = visible
+          .slice(-14)
+          .map((m) => {
+            const name = String(m.username || m.author_name || "viewer");
+            const donor = highlight && (m.is_donor === true || donors.has(name.toLowerCase()));
+            return (
+              '<div class="chat-row ' + (donor ? "donor" : "") + '">' +
+              '<span class="user">' + esc(name) + "</span>" +
+              esc(m.content) +
+              "</div>"
+            );
+          })
+          .join("");
+      }
+
+      function speak(text) {
+        if (state.config.tts_enabled === false || !("speechSynthesis" in window)) return;
+        try {
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = state.config.tts_lang || "id-ID";
+          utter.rate = Math.min(2, Math.max(0.5, Number(state.config.tts_rate || 1)));
+          utter.pitch = 1;
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(utter);
+        } catch (_err) {
+          /* TTS opsional — abaikan bila browser source tidak mendukung */
+        }
+      }
+
+      function markPlayed(donationId) {
+        if (!donationId || !CONFIG.markUrl) return;
+        fetch(CONFIG.markUrl, {
+          method: "POST",
+          headers: {
+            apikey: CONFIG.anonKey,
+            Authorization: "Bearer " + CONFIG.anonKey,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ p_token: CONFIG.token, p_donation_id: donationId }),
+          cache: "no-store",
+        }).catch(function () {
+          /* best effort — overlay tetap jalan walau offline sesaat */
+        });
+      }
+
+      function showAlert(donation) {
+        const card = document.getElementById("alert-card");
+        document.getElementById("alert-donor").textContent =
+          String(donation.donor_name || "Donatur") + " mengirim donasi";
+        document.getElementById("alert-amount").textContent = formatAmount(
+          donation.amount,
+          donation.currency,
+        );
+        const messageEl = document.getElementById("alert-message");
+        messageEl.textContent = donation.message ? "“" + donation.message + "”" : "";
+        messageEl.style.display = donation.message ? "block" : "none";
+
+        card.style.display = "none";
+        card.classList.remove("out");
+        void card.offsetWidth;
+        card.classList.add("show");
+
+        const durationMs = Math.max(2000, Number(state.config.alert_duration || 6) * 1000);
+        window.clearTimeout(state.alertTimer);
+        state.alertTimer = window.setTimeout(function () {
+          card.classList.add("out");
+          window.setTimeout(function () {
+            card.classList.remove("show", "out");
+            card.style.display = "none";
+          }, 260);
+        }, durationMs);
+
+        if (donation.id) markPlayed(donation.id);
+
+        if (state.config.tts_enabled !== false) {
+          const spoken = (donation.donor_name || "Donatur") + " mengirim donasi " +
+            formatAmount(donation.amount, donation.currency) +
+            (donation.message ? ". Pesan: " + donation.message : "");
+          speak(spoken);
+        }
+      }
+
+      function applyVisibility() {
+        const cfg = state.config;
+        document.body.classList.toggle("light", cfg.overlay_theme === "light");
+        document
+          .getElementById("queue-widget")
+          .classList.toggle("hidden", cfg.show_queue === false);
+        document
+          .getElementById("chat-widget")
+          .classList.toggle("hidden", cfg.show_chat === false);
+        document
+          .getElementById("alert-layer")
+          .classList.toggle("hidden", cfg.show_donations === false);
+      }
+
+      function applySnapshot(snapshot) {
+        if (!snapshot) return;
+        state.config = Object.assign({}, state.config, snapshot.config || {});
+        state.queue = Array.isArray(snapshot.queue) ? snapshot.queue : [];
+        state.donations = Array.isArray(snapshot.donations) ? snapshot.donations : [];
+        state.messages = Array.isArray(snapshot.messages) ? snapshot.messages : [];
+
+        applyVisibility();
+        renderQueue(state.queue);
+        const donors = new Set();
+        state.donations.forEach((d) => {
+          donors.add(String(d.donor_name || "").toLowerCase());
+        });
+        renderChat(state.messages, donors);
+
+        const fresh = state.donations.filter((d) => !state.seenDonationIds.has(d.id));
+        state.donations.forEach((d) => state.seenDonationIds.add(d.id));
+
+        if (!state.firstLoadDone) {
+          state.firstLoadDone = true;
+          // Saat browser source baru dibuka: tampilkan donasi terbaru yang belum diputar
+          // dan masih segar (60 detik terakhir) tanpa mengulang donasi lama.
+          const now = Date.now();
+          const pending = fresh.find((d) => {
+            const ts = new Date(d.created_at).getTime();
+            return d.is_played === false && !Number.isNaN(ts) && now - ts <= 60000;
+          });
+          if (pending) showAlert(pending);
+          return;
+        }
+        if (fresh.length) {
+          // Tampilkan donasi terbaru di antara yang baru masuk.
+          showAlert(fresh[fresh.length - 1]);
+        }
+      }
+
+      async function poll() {
+        try {
+          const res = await fetch(CONFIG.restUrl, {
+            method: "POST",
+            headers: {
+              apikey: CONFIG.anonKey,
+              Authorization: "Bearer " + CONFIG.anonKey,
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify({ p_token: CONFIG.token }),
+            cache: "no-store",
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const json = await res.json();
+          applySnapshot(json || {});
+          document.getElementById("status-line").textContent = "VERR GEAR OBS Overlay · live";
+        } catch (err) {
+          document.getElementById("status-line").textContent =
+            "Overlay menunggu koneksi… (" + (err && err.message ? err.message : "offline") + ")";
+        }
+      }
+
+      // Ekspos untuk pengetesan cepat di OBS (Custom JS / console).
+      window.verrgearOverlay = { state: state, showAlert: showAlert, poll: poll };
+
+      poll();
+      window.setInterval(poll, POLL_MS);
+    </script>
+  </body>
+</html>

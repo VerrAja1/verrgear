@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>VERR GEAR — BongoCat overlay</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+      }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      /* Width is the smaller of the source width and the height the art can fill,
+         so the canvas stays 612:354 without squashing. */
+      #stage {
+        position: relative;
+        width: min(100%, calc(100vh * 612 / 354));
+        aspect-ratio: 612 / 354;
+      }
+      /* Every layer of the stack fills the canvas and is stacked absolutely, so a
+         highlight box (which sets its own left/top/width/height) overlays the art
+         instead of pushing it around in normal flow. */
+      #stage > *,
+      #lean > *,
+      #pack > *,
+      #pack-chars > *,
+      #pack-mouse > * {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        -webkit-user-drag: none;
+        user-select: none;
+      }
+      img {
+        object-fit: contain;
+      }
+      #glow,
+      #pad {
+        opacity: 0;
+        transition: opacity 90ms linear;
+      }
+      /* The resting cat never moves for a click: a press only lights the pad or
+         the keyboard. `transform` on this element is exclusively the cursor lean,
+         which is the user-visible "cat follows the mouse" option. */
+      #lean {
+        will-change: transform;
+      }
+      /* Packs (Bongo Cat / Umeru): the character is nailed down. Only
+         `#pack-mouse` — plus the right paw nested inside it — is ever
+         transformed, so the desk, keyboard and left limb never move while the
+         paw and mouse follow the cursor together. */
+      #pack-mouse {
+        will-change: transform;
+        transform-origin: 50% 50%;
+      }
+      /* User position/scale adjustments: the whole pack can be shifted/scaled
+         (offsetX/offsetY/scale), the character group inside it moves separately
+         (l2dOffsetX/l2dOffsetY/l2dScale) and the typing hand has its own shift
+         (handOffsetX/handOffsetY). All default to no transform. */
+      #pack {
+        transform-origin: 50% 50%;
+      }
+      #pack-chars,
+      #pack-left {
+        transform-origin: 50% 50%;
+        will-change: transform;
+      }
+      /* White patches over the resting paw's pads. They hide the idle hand's
+         markings while that same hand is pressing a key, so a press reads as one
+         hand swapped in rather than two hands stacked. */
+      .pads {
+        background: #fff;
+        opacity: 0;
+        transition: opacity 70ms linear;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <!-- Split-paw pack (classic / desk). Everything here shares one lean
+           transform because the cat is drawn as separate body + paw layers. -->
+      <div id="lean">
+        <div id="glow"></div>
+        <img id="cover" alt="" />
+        <div id="pad-left" class="pads"></div>
+        <div id="pad-right" class="pads"></div>
+        <img id="layer" alt="" hidden />
+        <div id="pad"></div>
+      </div>
+
+      <!-- Character packs (Bongo Cat `mver` / Umeru `umeru`). Every layer is a
+           complete image authored on the same 612x354 canvas, stacked in a fixed
+           z-order: character group (body + raised hand) behind the scene for
+           Umeru and in front for Bongo Cat → scene → key highlight → mouse layer
+           (mouse + button glows + mouse arm / right paw) → keyboard hand. Each
+           limb mounts exactly ONE pose: the frame for the newest held key, or the
+           resting pose when nothing mapped is down. That single-src swap is what
+           makes two overlapping hands physically impossible. The mouse body is
+           always drawn; the `mouse_left/right/side` images are glows stacked ON
+           TOP of it, and the pieces resting on the mouse (Umeru's mouse arm,
+           Bongo Cat's right paw) are children of the mouse layer so they ride the
+           cursor lean with it. -->
+      <div id="pack" hidden>
+        <div id="pack-chars">
+          <img id="pack-body" alt="" />
+          <img id="pack-raise" alt="" hidden />
+        </div>
+        <img id="pack-scene" alt="" />
+        <img id="pack-key" alt="" hidden />
+        <div id="pack-mouse">
+          <img id="pack-mouse-img" alt="" />
+          <img id="pack-glow-left" alt="" hidden />
+          <img id="pack-glow-right" alt="" hidden />
+          <img id="pack-glow-side" alt="" hidden />
+          <img id="pack-arm-mouse" alt="" hidden />
+          <img id="pack-right" alt="" hidden />
+        </div>
+        <img id="pack-left" alt="" hidden />
+      </div>
+    </div>
+    <script>
+      (function () {
+        "use strict";
+
+        var CONFIG = __VERRGEAR_CONFIG__;
+        var SPRITES = new Set(CONFIG.sprites);
+        var ACCENT = CONFIG.accent || "#2dd4bf";
+        var MODEL =
+          CONFIG.model === "mver" || CONFIG.model === "umeru" || CONFIG.model === "desk"
+            ? CONFIG.model
+            : "classic";
+        var SHOW_TRAIL = Boolean(CONFIG.showTrail);
+
+        // User position/scale adjustments, clamped to the same bounds as Rust.
+        function adjustNumber(value, fallback, min, max) {
+          if (typeof value !== "number" || !isFinite(value)) return fallback;
+          return Math.max(min, Math.min(max, value));
+        }
+        var ADJ = {
+          offsetX: adjustNumber(CONFIG.offsetX, 0, -60, 60),
+          offsetY: adjustNumber(CONFIG.offsetY, 0, -60, 60),
+          scale: adjustNumber(CONFIG.scale, 1, 0.4, 2.5),
+          handOffsetX: adjustNumber(CONFIG.handOffsetX, 0, -50, 50),
+          handOffsetY: adjustNumber(CONFIG.handOffsetY, 0, -50, 50),
+          l2dOffsetX: adjustNumber(CONFIG.l2dOffsetX, 0, -50, 50),
+          l2dOffsetY: adjustNumber(CONFIG.l2dOffsetY, 0, -50, 50),
+          l2dScale: adjustNumber(CONFIG.l2dScale, 1, 0.4, 2.5),
+        };
+
+        var stage = document.getElementById("stage");
+        var lean = document.getElementById("lean");
+        var cover = document.getElementById("cover");
+        var layer = document.getElementById("layer");
+        var glow = document.getElementById("glow");
+        var pad = document.getElementById("pad");
+        var padLeft = document.getElementById("pad-left");
+        var padRight = document.getElementById("pad-right");
+
+        var pack = document.getElementById("pack");
+        var packChars = document.getElementById("pack-chars");
+        var packScene = document.getElementById("pack-scene");
+        var packKey = document.getElementById("pack-key");
+        var packBody = document.getElementById("pack-body");
+        var packRaise = document.getElementById("pack-raise");
+        var packMouse = document.getElementById("pack-mouse");
+        var packMouseImg = document.getElementById("pack-mouse-img");
+        var packGlowLeft = document.getElementById("pack-glow-left");
+        var packGlowRight = document.getElementById("pack-glow-right");
+        var packGlowSide = document.getElementById("pack-glow-side");
+        var packArmMouse = document.getElementById("pack-arm-mouse");
+        var packLeft = document.getElementById("pack-left");
+        var packRight = document.getElementById("pack-right");
+
+        var IS_PACK = MODEL === "mver" || MODEL === "umeru";
+        var ART = IS_PACK ? CONFIG.pack || {} : {};
+
+        /** Sprite path (below overlays/bongocat) for a W3C code, or null. */
+        var EXACT = {
+          Backspace: "Backspace",
+          CapsLock: "CapsLock",
+          Delete: "Delete",
+          Enter: "Enter",
+          Escape: "Escape",
+          Meta: "Meta",
+          Slash: "Slash",
+          Space: "Space",
+          Tab: "Tab",
+          AltLeft: "AltLeft",
+          AltRight: "AltRight",
+          ControlLeft: "ControlLeft",
+          ControlRight: "ControlRight",
+          ShiftLeft: "ShiftLeft",
+          ShiftRight: "ShiftRight",
+        };
+        var ARROWS = {
+          ArrowLeft: "arrows/LeftArrow.png",
+          ArrowRight: "arrows/RightArrow.png",
+          ArrowUp: "arrows/UpArrow.png",
+          ArrowDown: "arrows/DownArrow.png",
+        };
+        var MOUSE = ["MouseLeft", "MouseRight", "MouseMiddle", "MouseX1", "MouseX2"];
+        var MOUSE_BUTTONS = {
+          MouseLeft: "22% 50%",
+          MouseMiddle: "50% 40%",
+          MouseRight: "78% 50%",
+        };
+
+        function own(object, key) {
+          return Object.prototype.hasOwnProperty.call(object, key);
+        }
+
+        function spriteFor(code) {
+          var match;
+          if ((match = /^Key([A-Z])$/.exec(code))) return "keys/Key" + match[1] + ".png";
+          if ((match = /^Digit([0-9])$/.exec(code))) return "keys/Num" + match[1] + ".png";
+          if (code === "Backquote") return "keys/BackQuote.png";
+          if (own(EXACT, code)) return "keys/" + EXACT[code] + ".png";
+          if (MODEL === "desk" && own(ARROWS, code)) return ARROWS[code];
+          return null;
+        }
+
+        function spriteUrl(path) {
+          return "/sprite/" + path + "?token=" + encodeURIComponent(CONFIG.token);
+        }
+
+        function place(element, box) {
+          // Clear the CSS inset:0 default BEFORE writing the explicit box, or
+          // the shorthand would reset left/top back to auto and the sprite
+          // would ignore its canvas position.
+          element.style.inset = "auto";
+          element.style.left = box.left + "%";
+          element.style.top = box.top + "%";
+          element.style.width = box.width + "%";
+          element.style.height = box.height + "%";
+        }
+
+        /** `box` carries 0..1 fractions of the canvas; `place` wants percents. */
+        function placeFraction(element, box) {
+          place(element, {
+            left: box.left * 100,
+            top: box.top * 100,
+            width: box.width * 100,
+            height: box.height * 100,
+          });
+        }
+
+        function setSrc(element, path) {
+          if (!path) return;
+          var next = spriteUrl(path);
+          if (element.getAttribute("src") !== next) element.src = next;
+        }
+
+        // Press order matters: the newest key with artwork owns the paw.
+        var pressed = [];
+
+        function mouseDown() {
+          for (var i = 0; i < MOUSE.length; i += 1) {
+            if (pressed.indexOf(MOUSE[i]) !== -1) return true;
+          }
+          return false;
+        }
+
+        function mouseOrigin() {
+          for (var code in MOUSE_BUTTONS) {
+            if (own(MOUSE_BUTTONS, code) && pressed.indexOf(code) !== -1) {
+              return MOUSE_BUTTONS[code];
+            }
+          }
+          return "50% 45%";
+        }
+
+        /** Newest held key that `table` can draw, or null. */
+        function newestFrame(table) {
+          if (!table) return null;
+          for (var i = pressed.length - 1; i >= 0; i -= 1) {
+            var code = pressed[i];
+            if (code.indexOf("Mouse") === 0) continue;
+            if (own(table, code)) return table[code];
+          }
+          return null;
+        }
+
+        /**
+         * One limb = one element. Either the pressed frame or the resting pose is
+         * mounted, never both, and the element is hidden when the character has
+         * neither (Umeru ships no idle human hand).
+         */
+        function renderLimb(element, dir, idle, frame) {
+          var path = frame === null ? idle : dir + frame + ".png";
+          if (!path) {
+            element.hidden = true;
+            return;
+          }
+          setSrc(element, path);
+          element.hidden = false;
+        }
+
+        function showButton(element, on) {
+          element.hidden = !on;
+        }
+
+        function renderPack() {
+          var leftFrame = newestFrame(ART.leftFrames);
+
+          // A mouse button is the only thing that changes the right paw's pose,
+          // and it only swaps rest for press: the paw stays on the mouse.
+          var clicking =
+            pressed.indexOf("MouseLeft") !== -1 ||
+            pressed.indexOf("MouseRight") !== -1 ||
+            pressed.indexOf("MouseMiddle") !== -1 ||
+            pressed.indexOf("MouseX1") !== -1 ||
+            pressed.indexOf("MouseX2") !== -1;
+
+          // Key highlight: independent of the limb, so a key with a highlight
+          // but no pose still lights up.
+          var keyFrame = newestFrame(ART.keyFrames);
+          if (keyFrame === null) {
+            packKey.hidden = true;
+          } else {
+            setSrc(packKey, ART.keyDir + keyFrame + ".png");
+            packKey.hidden = false;
+          }
+
+          renderLimb(packLeft, ART.leftDir, ART.leftIdle, leftFrame);
+          if (ART.right) {
+            setSrc(packRight, clicking ? ART.right.press : ART.right.idle);
+            packRight.hidden = false;
+          } else {
+            packRight.hidden = true;
+          }
+
+          // The mouse body never moves; the glows stack on top of it, one per
+          // lit button, so a chord shows both and the mouse is still visible.
+          showButton(packGlowLeft, pressed.indexOf("MouseLeft") !== -1);
+          showButton(packGlowRight, pressed.indexOf("MouseRight") !== -1);
+          showButton(
+            packGlowSide,
+            pressed.indexOf("MouseX1") !== -1 || pressed.indexOf("MouseX2") !== -1,
+          );
+        }
+
+        function render() {
+          if (IS_PACK) {
+            renderPack();
+            return;
+          }
+
+          var path = null;
+          var keyDown = false;
+          var leftDown = false;
+          var rightDown = false;
+
+          for (var i = pressed.length - 1; i >= 0; i -= 1) {
+            var code = pressed[i];
+            if (code.indexOf("Mouse") === 0) continue;
+            keyDown = true;
+            var candidate = spriteFor(code);
+            if (!candidate) continue;
+            if (MODEL === "desk" && own(ARROWS, code)) {
+              leftDown = true;
+            } else {
+              rightDown = true;
+            }
+            if (!path) path = candidate;
+          }
+
+          if (path) {
+            var next = spriteUrl(path);
+            if (layer.getAttribute("src") !== next) layer.src = next;
+            layer.hidden = false;
+          } else {
+            layer.hidden = true;
+          }
+
+          glow.style.opacity = keyDown ? "1" : "0";
+          if (MODEL === "desk") padLeft.style.opacity = leftDown ? "1" : "0";
+          padRight.style.opacity = rightDown ? "1" : "0";
+
+          var down = mouseDown();
+          pad.style.opacity = down ? "1" : "0";
+          if (down) {
+            pad.style.background =
+              "radial-gradient(ellipse at " +
+              mouseOrigin() +
+              ", " +
+              ACCENT +
+              "66 0%, " +
+              ACCENT +
+              "22 48%, transparent 74%)";
+          }
+        }
+
+        /**
+         * The cat leans towards the real cursor. Clamped to a couple of percent of
+         * its own box so the paw never leaves the mousepad, and identical to the
+         * in-app renderer. No dot, and never a per-click shake.
+         *
+         * For the character packs the lean is applied to the mouse layer, which
+         * holds the right paw as a child: the paw and the mouse follow the cursor
+         * together, while the character, the left limb and the keyboard are part
+         * of the fixed scene and must not drift.
+         */
+        function pointer(x, y) {
+          if (!SHOW_TRAIL || typeof x !== "number" || typeof y !== "number") return;
+          var nx = Math.max(-1, Math.min(1, x * 2 - 1));
+          var ny = Math.max(-1, Math.min(1, y * 2 - 1));
+          var target = IS_PACK ? packMouse : lean;
+          // Percent of the moving layer's own box, which is why packs need a wider
+          // clamp: the mouse sprite is a small box, not the whole canvas.
+          var maxX = IS_PACK ? 18 : 1.6;
+          var maxY = IS_PACK ? 12 : 1.1;
+          target.style.transform =
+            "translate3d(" + (nx * maxX).toFixed(2) + "%," + (ny * maxY).toFixed(2) + "%,0)";
+        }
+
+        function apply(event) {
+          if (!event || !event.code) return;
+          var kind = event.event_type || event.kind;
+          if (kind === "key_down" || kind === "mouse_down") {
+            if (pressed.indexOf(event.code) === -1) pressed.push(event.code);
+            render();
+          } else if (kind === "key_up" || kind === "mouse_up") {
+            var index = pressed.indexOf(event.code);
+            if (index !== -1) pressed.splice(index, 1);
+            render();
+          } else if (kind === "mouse_move") {
+            pointer(event.x, event.y);
+          }
+        }
+
+        if (IS_PACK) {
+          lean.hidden = true;
+          pack.hidden = false;
+
+          // Fixed z-order: character group (behind Umeru's photo desk, in front
+          // for Bongo Cat) → scene → key highlight → mouse layer → keyboard hand.
+          packScene.style.zIndex = "10";
+          packKey.style.zIndex = "20";
+          packChars.style.zIndex = ART.bodyBehindScene ? "5" : "30";
+          packMouse.style.zIndex = "45";
+          packLeft.style.zIndex = "50";
+
+          // User adjustments, identical to the in-app PackCat renderer.
+          pack.style.transform =
+            "translate(" +
+            ADJ.offsetX +
+            "%," +
+            ADJ.offsetY +
+            "%) scale(" +
+            ADJ.scale +
+            ")";
+          packChars.style.transform =
+            "translate(" +
+            ADJ.l2dOffsetX +
+            "%," +
+            ADJ.l2dOffsetY +
+            "%) scale(" +
+            ADJ.l2dScale +
+            ")";
+          packLeft.style.transform =
+            "translate(" + ADJ.handOffsetX + "%," + ADJ.handOffsetY + "%)";
+
+          setSrc(packScene, ART.scene || CONFIG.cover);
+          setSrc(packBody, ART.body);
+          if (ART.bodyBox) placeFraction(packBody, ART.bodyBox);
+          if (ART.raise) {
+            setSrc(packRaise, ART.raise.sprite);
+            placeFraction(packRaise, ART.raise.box);
+            packRaise.hidden = false;
+          } else {
+            packRaise.hidden = true;
+          }
+          setSrc(packMouseImg, ART.mouse.idle);
+          setSrc(packGlowLeft, ART.mouse.left);
+          setSrc(packGlowRight, ART.mouse.right);
+          setSrc(packGlowSide, ART.mouse.side);
+          placeFraction(packMouse, ART.mouseBox);
+          if (ART.armMouse) {
+            // Box is measured in fractions of the mouse layer, which is also
+            // what placeFraction treats as 100% inside #pack-mouse.
+            setSrc(packArmMouse, ART.armMouse.sprite);
+            placeFraction(packArmMouse, ART.armMouse.box);
+            packArmMouse.hidden = false;
+          } else {
+            packArmMouse.hidden = true;
+          }
+          if (ART.right) {
+            // The paw's box is the full canvas re-based on the mouse layer, so
+            // it lands on the artist's pixel and inherits the lean transform.
+            placeFraction(packRight, ART.right.box);
+          } else {
+            packRight.hidden = true;
+          }
+          renderPack();
+        } else {
+          cover.src = spriteUrl(CONFIG.cover);
+          glow.style.background =
+            "radial-gradient(ellipse at center, " + ACCENT + "30 0%, transparent 70%)";
+          pad.style.mixBlendMode = "screen";
+
+          // Region of the art each highlight covers, as fractions of the canvas.
+          var desk = MODEL === "desk";
+          var glowBox = desk
+            ? { left: 44, top: 52, width: 56, height: 48 }
+            : { left: 42, top: 50, width: 58, height: 50 };
+          var padBox = { left: 8, top: 45, width: 20, height: 30 };
+
+          // Pads of the resting paw, per hand, as fractions of the canvas. These
+          // are the same boxes the app renderer uses; they sit entirely inside the
+          // white of the paw, so covering them is invisible on the idle pose.
+          var PAD_PATCHES = {
+            left: { left: 23.04, top: 30.79, width: 6.54, height: 16.1 },
+            right: { left: 65.52, top: 44.35, width: 6.54, height: 16.67 },
+          };
+          if (desk) {
+            place(padLeft, PAD_PATCHES.left);
+            place(padRight, PAD_PATCHES.right);
+          } else {
+            // The classic cover only presses with the paw on the keys.
+            padLeft.style.display = "none";
+            place(padRight, PAD_PATCHES.right);
+          }
+
+          place(glow, glowBox);
+          place(pad, padBox);
+
+          cover.addEventListener("load", render);
+        }
+
+        // A browser source outlives a hook restart, so reconnect instead of dying.
+        var retry = 250;
+
+        function connect() {
+          var socket = new WebSocket(CONFIG.ws);
+          socket.onopen = function () {
+            retry = 250;
+          };
+          socket.onmessage = function (message) {
+            try {
+              apply(JSON.parse(message.data));
+            } catch (error) {
+              /* a malformed frame must not kill the overlay */
+            }
+          };
+          socket.onclose = function () {
+            // Anti-stuck: a restart never leaves a paw frozen on a key.
+            pressed.length = 0;
+            render();
+            window.setTimeout(connect, retry);
+            retry = Math.min(3000, retry * 2);
+          };
+          socket.onerror = function () {
+            socket.close();
+          };
+        }
+
+        connect();
+        render();
+
+        // Overlay pages are captured by OBS, which may resize the source at any
+        // time; nothing here depends on the initial viewport size.
+        void stage;
+      })();
+    </script>
+  </body>
+</html>

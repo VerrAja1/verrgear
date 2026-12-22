@@ -1,0 +1,58 @@
+# ---------- Dependencies & build output ----------
+node_modules/
+dist/
+dist-ssr/
+*.local
+npm-debug.log*
+
+# ---------- Environment & secrets ----------
+.env
+.env.*
+!.env.example
+
+# Signing material / keys never belong in a repository.
+*.pem
+*.pfx
+*.key
+*.jks
+*.keystore
+
+# ---------- OS junk ----------
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ---------- Rust / Tauri ----------
+src-tauri/target/
+src-tauri/gen/schemas
+
+# Release artifacts staged for GitHub Releases are never committed.
+release/
+
+# ---------- Supabase ----------
+# CLI link state holds the project ref; sql-editor dumps are internal notes.
+supabase/.temp/
+supabase/sql-editor/
+
+# ---------- Closed-core (private) ----------
+# The public repository builds the open edition through the tracked stubs in
+# src-tauri/src/stubs/ (see README "Open-core boundary"). The files below live
+# only in the private tree and are compiled in with `--features pro`
+# (see PRIVATE_BUILD.md in the private tree).
+BONGOUMERUSOURCE/
+src-tauri/payload/
+src-tauri/src/tweaks.rs
+src-tauri/src/injection.rs
+src-tauri/src/overlay_sprites.rs
+src-tauri/src/mver_frames.json
+src-tauri/tauri.conf.pro.json
+PRIVATE_BUILD.md
+
+# Third-party Mver character bundles whose licence is unverified.
+public/overlays/bongocat/mver/
+public/overlays/bongocat/umeru/
+
+# ---------- Editor ----------
+.vscode/*
+!.vscode/extensions.json
+.idea/

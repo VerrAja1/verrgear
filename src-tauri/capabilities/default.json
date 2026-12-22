@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for VERR GEAR: main window plus the transparent input-overlay and studio-overlay windows.",
+  "windows": ["main", "input-overlay", "studio-overlay"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

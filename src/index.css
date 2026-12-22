@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+
+  --color-ink: #08090b;
+  --color-surface: #0d0f13;
+  --color-raised: #14181d;
+  --color-line: #22262d;
+  --color-line-strong: #363d47;
+  --color-text: #f2f4f7;
+  --color-muted: #8b93a0;
+  --color-dim: #5d6571;
+  --color-accent: #ff4d3d;
+  --color-accent-soft: #ff6a5c;
+  --color-premium: #f2b23c;
+  --color-ok: #46d39a;
+  --color-danger: #ff4d3d;
+
+  --animate-rise: rise 0.22s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-pulse-dot: pulse-dot 2.4s ease-in-out infinite;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-ink font-sans text-text antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: var(--color-accent);
+    color: #fff;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  input,
+  button {
+    font: inherit;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply border border-line bg-surface;
+  }
+
+  .field {
+    @apply h-11 w-full border border-line bg-ink px-3 text-sm text-text transition-colors placeholder:text-dim focus:border-accent focus:outline-none;
+  }
+
+  .btn {
+    @apply inline-flex h-10 items-center justify-center gap-2 px-4 text-[13px] font-semibold tracking-[-0.01em] transition-colors disabled:pointer-events-none disabled:opacity-45;
+  }
+
+  .btn-primary {
+    @apply bg-accent text-white hover:bg-accent-soft;
+  }
+
+  .btn-secondary {
+    @apply border border-line text-text hover:border-line-strong hover:bg-raised;
+  }
+
+  .btn-quiet {
+    @apply text-muted hover:bg-raised hover:text-text;
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-medium text-muted;
+  }
+}
+
+@utility tech-grid {
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.035) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+@utility mono {
+  font-family: var(--font-mono);
+  letter-spacing: -0.02em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
